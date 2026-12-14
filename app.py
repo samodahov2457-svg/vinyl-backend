@@ -66,8 +66,8 @@ def resolve():
     }
 
    if os.path.exists('/etc/secrets/cookies.txt'):
-    shutil.copy('/etc/secrets/cookies.txt', '/tmp/cookies.txt')
-    ydl_opts['cookiefile'] = '/tmp/cookies.txt'
+        shutil.copy('/etc/secrets/cookies.txt', '/tmp/cookies.txt')
+        ydl_opts['cookiefile'] = '/tmp/cookies.txt'
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
