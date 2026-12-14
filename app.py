@@ -8,33 +8,34 @@ import yt_dlp
 app = Flask(__name__)
 CORS(app)
 
-PIPED_INSTANCES = [
-    "https://kavin.rocks",
-    "https://tokhmi.xyz",
-    "https://moomoo.me",
-    "https://mha.fi"
+INVIDIOUS_INSTANCES = [
+    "https://nadeko.net",
+    "https://nerdvpn.de",
+    "https://jing.rocks",
+    "https://artemislena.eu"
 ]
 
 def extract_video_id(url):
     m = re.search(r'(?:v=|\/)([0-9A-Za-z_-]{11}).*', url)
     return m.group(1) if m else None
 
-def try_piped(video_id):
-    for inst in PIPED_INSTANCES:
+def try_invidious(video_id):
+    for inst in INVIDIOUS_INSTANCES:
         try:
-            r = requests.get(f"{inst}/streams/{video_id}", timeout=6)
+            r = requests.get(f"{inst}/api/v1/videos/{video_id}", timeout=7)
             if r.status_code == 200:
                 data = r.json()
-                streams = data.get("audioStreams", [])
-                if streams:
-                    best = sorted(streams, key=lambda x: x.get("bitrate", 0), reverse=True)[0]
+                formats = data.get("adaptiveFormats", [])
+                audio_formats = [f for f in formats if f.get("type", "").startswith("audio/")]
+                if audio_formats:
+                    best = sorted(audio_formats, key=lambda x: int(x.get("bitrate", 0)), reverse=True)[0]
                     return {
                         "type": "yt",
                         "audioUrl": best["url"],
                         "title": data.get("title", "YouTube Track"),
-                        "artist": data.get("uploader", "YouTube Music"),
-                        "cover": data.get("thumbnailUrl", f"https://ytimg.com{video_id}/hqdefault.jpg"),
-                        "duration": data.get("duration", 0)
+                        "artist": data.get("author", "YouTube Music"),
+                        "cover": f"https://ytimg.com{video_id}/hqdefault.jpg",
+                        "duration": data.get("lengthSeconds", 0)
                     }
         except Exception:
             continue
@@ -42,7 +43,7 @@ def try_piped(video_id):
 
 @app.route('/')
 def health():
-    return jsonify({"status": "ok", "service": "Diner Vinyl Stream API v2"})
+    return jsonify({"status": "ok", "service": "Diner Vinyl Stream API v3"})
 
 @app.route('/api/resolve', methods=['POST'])
 def resolve():
@@ -62,6 +63,9 @@ def resolve():
             }
         }
     }
+
+    if os.path.exists('/etc/secrets/cookies.txt'):
+        ydl_opts['cookiefile'] = '/etc/secrets/cookies.txt'
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -102,16 +106,15 @@ def resolve():
     except Exception as e:
         vid_id = extract_video_id(url)
         if vid_id:
-            piped_track = try_piped(vid_id)
-            if piped_track:
+            inv_track = try_invidious(vid_id)
+            if inv_track:
                 return jsonify({
                     "success": True,
                     "isPlaylist": False,
-                    "track": piped_track
+                    "track": inv_track
                 })
         return jsonify({"success": False, "error": str(e)}), 500
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
     app.run(host='0.0.0.0', port=port)
-
