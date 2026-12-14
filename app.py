@@ -44,7 +44,7 @@ def try_invidious(video_id):
 
 @app.route('/')
 def health():
-    return jsonify({"status": "ok", "service": "Diner Vinyl Stream API v3"})
+    return jsonify({"status": "ok", "service": "Diner Vinyl Stream API v4"})
 
 @app.route('/api/resolve', methods=['POST'])
 def resolve():
@@ -65,7 +65,7 @@ def resolve():
         }
     }
 
-   if os.path.exists('/etc/secrets/cookies.txt'):
+    if os.path.exists('/etc/secrets/cookies.txt'):
         shutil.copy('/etc/secrets/cookies.txt', '/tmp/cookies.txt')
         ydl_opts['cookiefile'] = '/tmp/cookies.txt'
 
