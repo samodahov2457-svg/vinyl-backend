@@ -2,67 +2,39 @@ import os
 import re
 import shutil
 import requests
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, Response, stream_with_context
 from flask_cors import CORS
 import yt_dlp
 
 app = Flask(__name__)
-CORS(app)
+CORS(app, resources={r"/*": {"origins": "*"}})
 
-INVIDIOUS_INSTANCES = [
-    "https://nadeko.net",
-    "https://nerdvpn.de",
-    "https://jing.rocks",
-    "https://artemislena.eu"
-]
-
-def extract_video_id(url):
-    m = re.search(r'(?:v=|\/)([0-9A-Za-z_-]{11}).*', url)
-    return m.group(1) if m else None
-
-def try_invidious(video_id):
-    for inst in INVIDIOUS_INSTANCES:
-        try:
-            r = requests.get(f"{inst}/api/v1/videos/{video_id}", timeout=7)
-            if r.status_code == 200:
-                data = r.json()
-                formats = data.get("adaptiveFormats", [])
-                audio_formats = [f for f in formats if f.get("type", "").startswith("audio/")]
-                if audio_formats:
-                    best = sorted(audio_formats, key=lambda x: int(x.get("bitrate", 0)), reverse=True)[0]
-                    return {
-                        "type": "yt",
-                        "audioUrl": best["url"],
-                        "title": data.get("title", "YouTube Track"),
-                        "artist": data.get("author", "YouTube Music"),
-                        "cover": f"https://ytimg.com{video_id}/hqdefault.jpg",
-                        "duration": data.get("lengthSeconds", 0)
-                    }
-        except Exception:
-            continue
-    return None
+@app.after_request
+def add_cors_headers(response):
+    response.headers['Access-Control-Allow-Origin'] = '*'
+    response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Range'
+    response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
+    return response
 
 @app.route('/')
 def health():
-    return jsonify({"status": "ok", "service": "Diner Vinyl Stream API v4"})
+    return jsonify({"status": "ok", "service": "Diner Vinyl Proxy API v5"})
 
-@app.route('/api/resolve', methods=['POST'])
+@app.route('/api/resolve', methods=['POST', 'OPTIONS'])
 def resolve():
+    if request.method == 'OPTIONS':
+        return '', 204
+
     data = request.get_json() or {}
     url = data.get('url', '').strip()
     if not url:
         return jsonify({"success": False, "error": "Empty URL"}), 400
 
     ydl_opts = {
-        'format': 'bestaudio/best',
+        'format': 'bestaudio[ext=m4a]/bestaudio/best',
         'quiet': True,
         'no_warnings': True,
         'extract_flat': 'in_playlist',
-        'extractor_args': {
-            'youtube': {
-                'player_client': ['tv_embedded', 'ios', 'web']
-            }
-        }
     }
 
     if os.path.exists('/etc/secrets/cookies.txt'):
@@ -72,6 +44,8 @@ def resolve():
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
+            host = request.host_url.rstrip('/')
+
             if 'entries' in info:
                 tracks = []
                 for entry in info['entries']:
@@ -93,12 +67,15 @@ def resolve():
                     "tracks": tracks
                 })
 
+            raw_audio = info['url']
+            proxy_audio = f"{host}/api/stream?u={requests.utils.quote(raw_audio, safe='')}"
+
             return jsonify({
                 "success": True,
                 "isPlaylist": False,
                 "track": {
                     "type": "yt",
-                    "audioUrl": info['url'],
+                    "audioUrl": proxy_audio,
                     "title": info.get('title', 'Unknown Track'),
                     "artist": info.get('uploader', 'YouTube Music'),
                     "cover": info.get('thumbnail', ''),
@@ -106,16 +83,29 @@ def resolve():
                 }
             })
     except Exception as e:
-        vid_id = extract_video_id(url)
-        if vid_id:
-            inv_track = try_invidious(vid_id)
-            if inv_track:
-                return jsonify({
-                    "success": True,
-                    "isPlaylist": False,
-                    "track": inv_track
-                })
-        return jsonify({"success": False, "error": str(e)}), 500
+        return jsonify({"success": False, "error": str(e)}), 200
+
+@app.route('/api/stream')
+def stream_audio():
+    target_url = request.args.get('u')
+    if not target_url:
+        return "Missing URL", 400
+
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+    }
+    if 'Range' in request.headers:
+        headers['Range'] = request.headers['Range']
+
+    req = requests.get(target_url, headers=headers, stream=True, timeout=15)
+    excluded = ['content-encoding', 'content-length', 'transfer-encoding', 'connection']
+    resp_headers = [(k, v) for k, v in req.raw.headers.items() if k.lower() not in excluded]
+
+    return Response(
+        stream_with_context(req.iter_content(chunk_size=16384)),
+        status=req.status_code,
+        headers=resp_headers
+    )
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
